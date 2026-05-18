@@ -1,14 +1,18 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using RabbitMQ.Client;
 using StackExchange.Redis;
 
 namespace Valuator.Pages;
 
 public class IndexModel : PageModel
 {
+    private const string QueueName = "rank-calculation-queue";
+
     private readonly ILogger<IndexModel> _logger;
     private readonly IDatabase _database;
 
@@ -20,48 +24,62 @@ public class IndexModel : PageModel
 
     public void OnGet() { }
 
-    public IActionResult OnPost(string text)
+    public async Task<IActionResult> OnPost(string text)
     {
         _logger.LogDebug(text);
 
         string id = Guid.NewGuid().ToString();
 
         string textKey = "TEXT-" + id;
-        // TODO: (pa1) сохранить в БД (Redis) text по ключу textKey
+
+        // Valuator сохраняет исходный text в Redis, чтобы его можно было найти по id.
         _database.StringSet(textKey, text);
 
-        string rankKey = "RANK-" + id;
-        // TODO: (pa1) посчитать rank и сохранить в БД (Redis) по ключу rankKey
-        double rank = CalculateRank(text);
-        _database.StringSet(rankKey, rank.ToString(CultureInfo.InvariantCulture));
-
         string similarityKey = "SIMILARITY-" + id;
-        // TODO: (pa1) посчитать similarity и сохранить в БД (Redis) по ключу similarityKey
+
+        // Similarity считается в Valuator, как и раньше в PA1/PA2.
         double similarity = CalculateSimilarity(text);
         _database.StringSet(similarityKey, similarity.ToString(CultureInfo.InvariantCulture));
+
+        // Rank больше не считается в Valuator: задача отправляется в RabbitMQ.
+        await SendRankCalculationTask(id, text);
 
         return Redirect($"summary?id={id}");
     }
 
-    //новые методы
-    private static double CalculateRank(string text)
+    private static async Task SendRankCalculationTask(string id, string text)
     {
-        if (text.Length == 0)
+        var factory = new ConnectionFactory
         {
-            return 0;
-        }
+            HostName = "localhost"
+        };
 
-        int nonAlphabeticCount = 0;
+        await using var connection = await factory.CreateConnectionAsync();
+        await using var channel = await connection.CreateChannelAsync();
 
-        foreach (char symbol in text)
+        await channel.QueueDeclareAsync(
+            queue: QueueName,
+            durable: true,
+            exclusive: false,
+            autoDelete: false,
+            arguments: null
+        );
+
+        var message = new RankCalculationMessage
         {
-            if (!IsRussianOrEnglishLetter(symbol))
-            {
-                nonAlphabeticCount++;
-            }
-        }
+            Id = id,
+            Text = text
+        };
 
-        return (double)nonAlphabeticCount / text.Length;
+        string json = JsonSerializer.Serialize(message);
+        byte[] body = Encoding.UTF8.GetBytes(json);
+
+        // В очередь RabbitMQ отправляются id и text для отдельного RankCalculator.
+        await channel.BasicPublishAsync(
+            exchange: "",
+            routingKey: QueueName,
+            body: body
+        );
     }
 
     private double CalculateSimilarity(string text)
@@ -74,21 +92,6 @@ public class IndexModel : PageModel
         _database.StringSet(seenTextKey, "1");
 
         return textAlreadyExists ? 1 : 0;
-    }
-
-    private static bool IsRussianOrEnglishLetter(char symbol)
-    {
-        return symbol
-            is >= 'a'
-                and <= 'z'
-                or >= 'A'
-                and <= 'Z'
-                or >= 'а'
-                and <= 'я'
-                or >= 'А'
-                and <= 'Я'
-                or 'ё'
-                or 'Ё';
     }
 
     private static string GetSha256Hash(string text)
@@ -104,5 +107,11 @@ public class IndexModel : PageModel
         }
 
         return builder.ToString();
+    }
+
+    private sealed class RankCalculationMessage
+    {
+        public string Id { get; set; } = string.Empty;
+        public string Text { get; set; } = string.Empty;
     }
 }

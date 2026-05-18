@@ -1,6 +1,16 @@
 ﻿@page
 @model Valuator.Pages.SummaryModel
-@{
+
+<h1>Summary</h1>
+
+@if (Model.Rank.HasValue)
+{
+    <p>Rank: @Model.Rank</p>
 }
-<p>Оценка содержания: @Model.Rank</p>
-<p>Плагиат: @Model.Similarity</p>
+else
+{
+    @* Если rank ещё не появился в Redis, значит RankCalculator ещё считает задачу. *@
+    <p>Оценка содержания не завершена</p>
+}
+
+<p>Similarity: @Model.Similarity</p>
