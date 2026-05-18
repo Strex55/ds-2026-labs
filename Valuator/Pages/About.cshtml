@@ -6,3 +6,23 @@
 <h1>@ViewData["Title"]</h1>
 
 <p>Студент: Кутюков Никита, ПС-32</p>
+
+@* 
+Запустить Redis первый раз:
+
+docker run --name redis-pa1 -p 6379:6379 -d redis
+
+Запустить проект:
+dotnet run
+
+Остановить Redis:
+
+docker stop redis-pa1
+
+Запустить уже созданный контейнер Redis:
+
+docker start redis-pa1
+
+Проверить, работает ли контейнер:
+
+docker ps *@
